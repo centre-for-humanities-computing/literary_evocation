@@ -22,7 +22,7 @@ from functions import *
 # set out path for visualizations
 output_path = 'figures/'
 # set input path for data
-input_path =  'data/fiction4_data.json'
+input_path = 'data/FB_data.json'#'data/emobank_data.json' #'data/fiction4_data.json'
 # make a save-title
 save_title = input_path.split('/')[-1].split('_')[0]
 
@@ -46,15 +46,16 @@ with open(input_path, 'r') as f:
     all_data = json.load(f)
 data = pd.DataFrame.from_dict(all_data)
 
+# %%
 # if FB data, add the human annotated arousal
 if save_title == 'FB':
-    df['avg_harousal'] = df['harousal']
+    data['avg_harousal'] = data['harousal']
 
 # if emobank, filter out semeval
 if save_title == 'emobank':
     data = data.loc[data['category'] != 'SemEval']
     # and add the human annotated arousal
-    data['avg_harousal'] = data['AROUSAL_HUMAN_EB']
+    #data['avg_harousal'] = data['AROUSAL_HUMAN_EB']
 print(f'len {save_title.upper()}', len(data))
 data.head()
 
@@ -318,21 +319,74 @@ for measure in measure_list:
     print(measure, '\n', out[measure])
 
 print('\n', 'Experiment 1 done')
+
+# %%
+renew_df['tr_xlm_roberta']
+
 # %%
 # EXPERIMENT 2
 print('EXPERIMENT 2')
+
 # we want to see if there is a correlation between the Human/Model absolute difference and the features overall
+renew_df = df.copy()
+
+filtered = renew_df.loc[(df['HUMAN'] <= 4.5) | (renew_df['HUMAN'] >= 5.5)].reset_index(drop=False)
+print('len filtered:', len(filtered))
+
+# then we set the (absolute) threshold for when the model scores something neutral
+# model scale is -1 to 1
+threshold = 0.1
+
+# make implicit group
+implicit_df = filtered.loc[(abs(filtered['tr_xlm_roberta']) <= threshold)]
+#implicit_df = implicit_df.loc[implicit_df['SENTENCE_LENGTH'] > 5]
+print('len IMplicit group:', len(implicit_df))
+
 
 # Normalize the human values to the same scale as the model (-1 to 1)
-df['HUMAN_NORM'] = normalize(df['HUMAN'], scale_zero_to_ten=False)
+#implicit_df['HUMAN_NORM'] =  implicit_df['HUMAN'], scale_zero_to_ten=False)
+# implicit_df['ROBERTA_NORM'] = normalize(implicit_df['tr_xlm_roberta'], scale_zero_to_ten=False)
+# print(implicit_df['ROBERTA_NORM'].describe())
+# implicit_df['ROBERTA_HUMAN_DIFF'] = implicit_df['HUMAN'] - implicit_df['ROBERTA_NORM']
 
-# get the absolute Human/Model difference
-df['ROBERTA_HUMAN_DIFF'] = abs(abs(df['HUMAN_NORM']) - abs(df['tr_xlm_roberta']))
+# Normalize the human values to the same scale as the model (-1 to 1)
+#implicit_df['HUMAN_NORM'] = normalize(implicit_df['HUMAN'], scale_zero_to_ten=False)
+# use minmax scaler to normalize
+from sklearn.preprocessing import MinMaxScaler
+scaler = MinMaxScaler()
+implicit_df['HUMAN_NORM'] = scaler.fit_transform(implicit_df['HUMAN'].values.reshape(-1, 1))
+implicit_df['ROBERTA_NORM'] = scaler.fit_transform(implicit_df['tr_xlm_roberta'].values.reshape(-1, 1))
+implicit_df['ROBERTA_HUMAN_DIFF'] = implicit_df['HUMAN'] - implicit_df['ROBERTA_NORM']
 
-# we want to inspect the relation between each measure and Human/Model difference doing a scatterplot
-print(f'All genres -- {measure} corr w. disagreement')
+human_sees_model_not_df = implicit_df.loc[implicit_df['ROBERTA_HUMAN_DIFF'] > 0]
+print(len(human_sees_model_not_df))
+
 for measure in measure_list:
-    x = plotly_viz_correlation_improved(df, measure, 'ROBERTA_HUMAN_DIFF', w=500, h=200, hoverdata_column='SENTENCE', canon_col_name='', color_canon=False, save=False)
+    # get spearman correlation in the implicit group
+    corr_df = human_sees_model_not_df.dropna(subset=measure)
+
+    corr = stats.spearmanr(corr_df['HUMAN'], corr_df[measure])
+    print('implicit', measure, 'correlation::', round(corr[0], 3), 'p', round(corr[1], 5))
+    # sns.scatterplot(x=corr_df['HUMAN_NORM'], y=corr_df[measure])
+    # plt.show()
+
+
+# %%
+
+# # TAKING THE FULL GROUP
+
+# renew_df = df.copy()
+
+# # Normalize the human values to the same scale as the model (-1 to 1)
+# renew_df['HUMAN_NORM'] = normalize(renew_df['HUMAN'], scale_zero_to_ten=True)
+# renew_df['ROBERTA_NORM'] = normalize(renew_df['tr_xlm_roberta'], scale_zero_to_ten=True)
+# renew_df['ROBERTA_HUMAN_DIFF'] = abs(renew_df['HUMAN_NORM'] - renew_df['ROBERTA_NORM'])
+
+# human_sees_model_not_df = renew_df.loc[renew_df['ROBERTA_HUMAN_DIFF'] > 0]
+# print(len(human_sees_model_not_df))
+
+# sns.histplot(human_sees_model_not_df['ROBERTA_HUMAN_DIFF'], bins=20, kde=True)
+
 
 # %%
 # we want to try and see if the correlation improves at differente thresholds of sentence length
@@ -340,23 +394,26 @@ for measure in measure_list:
 # and visualizing it
 thresholds = [0, 5]
 
-# going back to the original (certainly) unfiltered dataframe -- 'data'
-df['HUMAN_NORM'] = normalize(df['HUMAN'], scale_zero_to_ten=False)
-df['ROBERTA_HUMAN_DIFF'] = abs(abs(df['HUMAN_NORM']) - abs(df['tr_xlm_roberta']))
+use_df = implicit_df#human_sees_model_not_df
+use_df['HUMAN_NORM'] = scaler.fit_transform(use_df['HUMAN'].values.reshape(-1, 1))
+use_df['ROBERTA_NORM'] = scaler.fit_transform(use_df['tr_xlm_roberta'].values.reshape(-1, 1))
+use_df['ROBERTA_HUMAN_DIFF'] = use_df['HUMAN'] - use_df['ROBERTA_NORM']
+human_sees_model_not_df = use_df.loc[use_df['ROBERTA_HUMAN_DIFF'] > 0]
+use_df = human_sees_model_not_df
 
 # correlation at different thresholds per each category
 # this is only for the data with categories
 if save_title in column_map:
 
     # Let's try filtering for the different categories and correlating diff score to the features
-    categories = df[column_map[save_title]].unique()
+    categories = use_df[column_map[save_title]].unique()
     category_data_all = {}
 
     for category in categories:
         print(category)
         category_data_per_threshold = {}
 
-        category_df = df.loc[df[column_map[save_title]] == category]
+        category_df = use_df.loc[use_df[column_map[save_title]] == category]
 
         for threshold in thresholds:
             print('\n')
@@ -380,7 +437,7 @@ if save_title in column_map:
 # %%
 # We just want the overall correlation of the whole data with the 5 word sentence threshold
 threshold = 5
-data_filtered_for_s_len = df.loc[df['SENTENCE_LENGTH'] > threshold]
+data_filtered_for_s_len = use_df.loc[use_df['SENTENCE_LENGTH'] > threshold]
 
 # drop NaNs before correlation
 data_filtered_for_s_len_dropna = data_filtered_for_s_len.dropna(subset=['ROBERTA_HUMAN_DIFF', 'avg_concreteness', 'avg_arousal', 'avg_imageability'])
@@ -393,6 +450,8 @@ for measure in measure_list:
     corr_value = round(correlation_results[0], 3)
     p_value = round(correlation_results[1], 5)
     print('correlation::', measure, corr_value, p_value)
+
+
 
 
 # %%
