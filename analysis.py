@@ -63,7 +63,11 @@ data.head()
 # Tokenize and get len of sentences/posts
 data['SENTENCE_TOKENNIZED'] = data['SENTENCE'].apply(lambda x: nltk.wordpunct_tokenize(x.lower()))
 lens = data['SENTENCE_TOKENNIZED'].apply(lambda x: len(x))
-data['SENTENCE_LENGTH'] = lens
+# English texts (Hemingway, Plath) are redacted in fiction4, so keep their precomputed lengths
+if 'SENTENCE_LENGTH' in data.columns:
+    data['SENTENCE_LENGTH'] = data['SENTENCE_LENGTH'].fillna(lens)
+else:
+    data['SENTENCE_LENGTH'] = lens
 print('sentences tokenized')
 
 # filtering on sentence length if set to True
