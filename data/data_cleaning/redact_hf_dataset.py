@@ -5,6 +5,7 @@ dataset chcaa/fiction4sentiment and purge them from the repo history.
 What it does:
   1. Downloads the current parquet and keeps a full-text copy in
      data/private_full_text/fiction4sentiment_full.parquet (gitignored).
+  1b. Drops 112 hymn rows that copy the line before them (same scores).
   2. Replaces `text` with [REDACTED] for org_lang == 'en' (prose + poetry).
   3. Adds columns, computed from the full text before redaction:
        sentence_id  stable row key (= the old __index_level_0__, = the row keys
@@ -21,6 +22,7 @@ Usage (from repo root; needs `huggingface-cli login` with write access to chcaa)
 """
 import argparse
 import os
+import re
 
 import nltk
 import pandas as pd
@@ -35,16 +37,36 @@ OUT_DIR = 'data/hf_upload'
 # --- fill in before pushing -------------------------------------------------
 LICENSE = None   # e.g. 'cc-by-4.0' (annotations + Danish texts); None = no license in card
 CONTACT = '[name / email]'
+CHANGE_DATE = "2026-12"
 # -----------------------------------------------------------------------------
 
 
 def build_dataframe():
-    path = hf_hub_download(REPO, 'data/train-00000-of-00001.parquet', repo_type='dataset')
-    df = pd.read_parquet(path)
-    os.makedirs(PRIVATE_DIR, exist_ok=True)
-    df.to_parquet(os.path.join(PRIVATE_DIR, 'fiction4sentiment_full.parquet'), index=False)
+    # Always build from the private full-text copy of the ORIGINAL HF data (6,300 rows),
+    # so the script can be rerun after the hub version has been redacted.
+    full = os.path.join(PRIVATE_DIR, 'fiction4sentiment_full.parquet')
+    if not os.path.exists(full):
+        path = hf_hub_download(REPO, 'data/train-00000-of-00001.parquet', repo_type='dataset')
+        df = pd.read_parquet(path)
+        if (df['text'] == REDACTED).any():
+            raise SystemExit(f'{REPO} is already redacted and {full} is missing; restore it first')
+        os.makedirs(PRIVATE_DIR, exist_ok=True)
+        df.to_parquet(full, index=False)
+    df = pd.read_parquet(full)
+    if (df['text'] == REDACTED).any() or len(df) != 6300:
+        raise SystemExit(f'{full} is not the original full-text data')
 
     df = df.rename(columns={'__index_level_0__': 'sentence_id'})
+    df = df.sort_values('sentence_id', key=lambda s: s.astype(int)).reset_index(drop=True)
+
+    # Hymns: 112 rows are copies of the line right before them, with the same scores
+    # (repeated refrain lines). Drop them, so each annotation appears once, as in the
+    # fairy tales. Sentence IDs of the remaining rows don't change.
+    key = df[['category', 'text', 'annotator_1', 'annotator_2', 'annotator_3']].astype(str).agg('|'.join, axis=1)
+    copied = (df['category'] == 'hymns') & (key == key.shift())
+    df = df[~copied].reset_index(drop=True)
+    print(f'dropped {copied.sum()} copied hymn rows')
+
     df['n_words'] = df['text'].str.split().str.len()
     df['n_tokens'] = df['text'].apply(lambda x: len(nltk.wordpunct_tokenize(x.lower())))
 
@@ -74,6 +96,14 @@ def update_card(card, df):
     if LICENSE and 'license:' not in head:
         head = f'license: {LICENSE}\n' + head
 
+    # refresh annotation and token counts in the table
+    names = {'fairytales': 'Fairy tales', 'hymns': 'Hymns', 'prose': 'Prose', 'poetry': 'Poetry'}
+    for cat, name in names.items():
+        sub = df[df['category'] == cat]
+        body = re.sub(
+            rf'(\| \*\*{name}\*\*\s*\|[^|]*\|)\s*[\d,]+\s*\|\s*[\d,]+\s*\|',
+            lambda m: f'{m.group(1)} {len(sub):,}   | {sub["n_tokens"].sum():,}      |', body)
+
     words = df.groupby('category')['n_words'].sum()
     note = (
         '\n### ⚠️ English texts\n\n'
@@ -81,6 +111,11 @@ def update_card(card, df):
         'copyright, so their `text` is `[REDACTED]`. All annotations, scores and metadata are public. '
         f'The texts are available on request for research use (no redistribution); contact {CONTACT}. '
         'They can be joined back on `sentence_id`.\n'
+        '\n### Changes\n\n'
+        f'- {CHANGE_DATE}: English texts redacted; added `sentence_id`, `text_id`, `n_words`, `n_tokens`. '
+        'Removed 112 hymn rows that repeated the previous line with identical scores (repeated refrain lines), '
+        'so each annotation appears once. Hymns: 2,026 → 1,914 rows; total: 6,300 → 6,188. '
+        'Repeated short sentences in the fairy tales were already removed.\n'
     )
     body = body.replace('\n## Some tags:', note + '\n## Some tags:')
     body = body.replace(
