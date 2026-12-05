@@ -35,8 +35,8 @@ PRIVATE_DIR = 'data/private_full_text'
 OUT_DIR = 'data/hf_upload'
 
 # --- fill in before pushing -------------------------------------------------
-LICENSE = None   # e.g. 'cc-by-4.0' (annotations + Danish texts); None = no license in card
-CONTACT = '[name / email]'
+LICENSE = 'cc-by-4.0'   # annotations + Danish texts; English texts are not included
+CONTACT = 'Pascale Feldkamp (pascale.feldkamp@cas.au.dk)'
 CHANGE_DATE = "2026-12"
 # -----------------------------------------------------------------------------
 
@@ -93,8 +93,14 @@ def build_dataframe():
 
 def update_card(card, df):
     head, body = card.split('---\n', 2)[1:]
-    if LICENSE and 'license:' not in head:
+    head = re.sub(r'^license: .*\n', '', head, flags=re.M)
+    if LICENSE:
         head = f'license: {LICENSE}\n' + head
+
+    # remove anything a previous run added, so the script can be rerun on the live card
+    body = re.sub(r'\n### ⚠️ English texts\n.*?(?=\n## Some tags:)', '', body, flags=re.S)
+    body = re.sub(r'\n## License\n.*?(?=\n## Citation)', '', body, flags=re.S)
+    body = re.sub(r'\n- (sentence_id|text_id|n_words|n_tokens|org_lang): [^\n]*', '', body)
 
     # refresh annotation and token counts in the table
     names = {'fairytales': 'Fairy tales', 'hymns': 'Hymns', 'prose': 'Prose', 'poetry': 'Poetry'}
